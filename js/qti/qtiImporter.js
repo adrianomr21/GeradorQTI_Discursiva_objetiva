@@ -381,9 +381,18 @@ export const QtiImporter = {
     // Remove tags de fechamento </img> órfãs do Blackboard
     clean = clean.replace(/<\/img>/gi, '');
 
-    // Substitui entidades comuns do QTI
+    // Substitui entidades comuns e numéricas do QTI (mantendo &lt;, &gt;, &amp;, &quot;)
     clean = clean.replace(/&#xa0;/gi, ' ');
     clean = clean.replace(/&apos;/g, "'");
+    clean = clean.replace(/&#43;|&#x2b;/gi, '+');
+    clean = clean.replace(/&#x([0-9a-fA-F]+);/g, (m, hex) => {
+      const cp = parseInt(hex, 16);
+      return cp > 0x7F ? String.fromCodePoint(cp) : m;
+    });
+    clean = clean.replace(/&#(\d+);/g, (m, dec) => {
+      const cp = parseInt(dec, 10);
+      return cp > 0x7F ? String.fromCodePoint(cp) : m;
+    });
 
     // Garante que qualquer resíduo '../data:image' ou './data:image' vire 'data:image'
     clean = clean.replace(/(src|data|href)=["'](?:\.\.\/|\.\/|\/)*(data:image\/[^"']+)["']/gi, '$1="$2"');

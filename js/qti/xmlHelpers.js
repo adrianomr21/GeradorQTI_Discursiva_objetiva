@@ -20,6 +20,28 @@ export const XmlHelpers = {
   },
 
   /**
+   * Codifica caracteres sensíveis em nós de texto XML/XHTML para máxima compatibilidade
+   * com plataformas legadas (ex: Avalia PRO legado com banco Latin-1/Windows-1252 e urldecode):
+   * - Caracteres Unicode fora do Latin-1 (> U+00FF, ex: ⌈, ⌉, ⌊, ⌋, ∩, ∪, ∅, ≤, ≥, ≠, −, ⟹) -> &#xXXXX;
+   * - Sinal de soma '+' em texto/operadores -> &#43; (evita que urldecode legado converta '+' em espaço)
+   * Preserva intactas todas as tags e atributos XML/HTML (como URLs e Base64).
+   * @param {string} xmlFragment - Fragmento XHTML/MathML já validado
+   * @returns {string} Fragmento com entidades numéricas seguras
+   */
+  encodeLegacySafeEntities(xmlFragment) {
+    if (!xmlFragment) return '';
+    // Separa tags (<...>) de conteúdo textual para nunca alterar atributos (ex: '+' em src="data:...base64,...")
+    return xmlFragment.replace(/(<[^>]+>)|([^<]+)/g, (match, tag, text) => {
+      if (tag) return tag;
+      return text
+        .replace(/\+/g, '&#43;')
+        .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u0100-\uFFFF]/g, (ch) => {
+          return `&#x${ch.codePointAt(0).toString(16).toUpperCase()};`;
+        });
+    });
+  },
+
+  /**
    * Converte fórmulas matemáticas KaTeX em elementos MathML puros (<math>...</math>),
    * removendo a camada visual paralela (.katex-html) para evitar duplicação de fórmulas em LMSs (Blackboard/Canvas).
    * @param {string} html - HTML contendo fórmulas

@@ -122,8 +122,16 @@
             <!-- Renderizado dinamicamente pelo app.js -->
           </div>
 
+          <!-- Opção de compatibilidade para sistemas legados (Avalia PRO) -->
+          <div class="legacy-qti-option" style="margin-top: 14px; padding: 10px 12px; background: #f8fafc; border: 1px solid var(--border); border-radius: 6px; display: flex; align-items: center; gap: 8px; font-size: 0.84rem; color: #334155;">
+            <input type="checkbox" id="chk-qti-legacy-math-img" style="width: 16px; height: 16px; cursor: pointer; accent-color: #2563eb;" />
+            <label for="chk-qti-legacy-math-img" style="cursor: pointer; user-select: none;">
+              <strong>Modo Avalia PRO [legado]:</strong> converter equações matemáticas em imagem PNG no pacote QTI <span style="color: #64748b;">(evita caracteres &quot;?&quot; e perda de &quot;+&quot; em plataformas antigas)</span>
+            </label>
+          </div>
+
           <!-- Botões de Exportação -->
-          <div class="export-actions-container" style="margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 10px;">
+          <div class="export-actions-container" style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 10px;">
             <button id="btn-export-zip" class="btn btn-success" style="flex: 1; min-width: 220px; padding: 13px; font-size: 0.95rem;" disabled title="Exportar todas as questões no formato padrão IMS QTI 2.1 (.zip)">
               📦 Gerar Pacote QTI (.zip)
             </button>

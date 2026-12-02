@@ -51,4 +51,27 @@ describe('XmlHelpers Module', () => {
       assert.strictEqual(XmlHelpers.formatQuestionIdentifier(123), 'QUE__00123');
     });
   });
+
+  describe('encodeLegacySafeEntities()', () => {
+    it('deve codificar símbolos Unicode fora do Latin-1 (⌈, ⌉, ⌊, ⌋, ∩, ∪, −) e o sinal "+" em entidades numéricas XML', () => {
+      const html = '<p><math><mo>⌈</mo><mo>−</mo><mn>2,5</mn><mo>⌉</mo><mo>+</mo><mo>⌊</mo><mn>3</mn><mo>⌋</mo></math> e 17 = 5·3 + 2 (A ∩ B)</p>';
+      const encoded = XmlHelpers.encodeLegacySafeEntities(html);
+      assert.ok(encoded.includes('&#x2308;'), 'Deve codificar ⌈ como &#x2308;');
+      assert.ok(encoded.includes('&#x2309;'), 'Deve codificar ⌉ como &#x2309;');
+      assert.ok(encoded.includes('&#x230A;'), 'Deve codificar ⌊ como &#x230A;');
+      assert.ok(encoded.includes('&#x230B;'), 'Deve codificar ⌋ como &#x230B;');
+      assert.ok(encoded.includes('&#x2212;'), 'Deve codificar − como &#x2212;');
+      assert.ok(encoded.includes('&#x2229;'), 'Deve codificar ∩ como &#x2229;');
+      assert.ok(encoded.includes('<mo>&#43;</mo>'), 'Deve codificar + em <mo> como &#43;');
+      assert.ok(encoded.includes('5·3 &#43; 2'), 'Deve codificar + em texto como &#43; e preservar · (Latin-1)');
+      assert.ok(!encoded.includes('⌈') && !encoded.includes('⌋'));
+    });
+
+    it('não deve alterar "+" dentro de atributos de tags HTML como Base64 ou URLs', () => {
+      const html = '<p><img src="data:image/png;base64,abc+def+ghi==" alt="A+B" /> 1 + 1 = 2</p>';
+      const encoded = XmlHelpers.encodeLegacySafeEntities(html);
+      assert.ok(encoded.includes('src="data:image/png;base64,abc+def+ghi=="'), 'Atributo Base64 não deve ser alterado');
+      assert.ok(encoded.includes('1 &#43; 1 = 2'), 'Sinal + no texto deve ser codificado');
+    });
+  });
 });

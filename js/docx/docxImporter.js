@@ -8,6 +8,7 @@
 import { Logger } from '../logger.js';
 import { QuestionParser } from '../parser.js';
 import { HtmlSanitizer } from '../editor/htmlSanitizer.js';
+import { LatexHelper } from '../editor/latexHelper.js';
 import { OmmlConverter } from './ommlConverter.js';
 import { EmfConverter } from './emfConverter.js';
 
@@ -46,21 +47,21 @@ export const DocxImporter = {
     // 4. Extrai o título do documento se presente nos primeiros blocos
     const docTitle = this.detectDocumentTitle(htmlBlocks);
 
-    // 5. Segmenta os blocos em questões individuais
-    const questionHtmlList = this.segmentQuestions(htmlBlocks);
-    if (questionHtmlList.length === 0) {
+    // 5. Segmenta os blocos em questões individuais (preservando contexto de seção Discursiva/Objetiva)
+    const questionItems = this.segmentQuestionsWithMeta(htmlBlocks);
+    if (questionItems.length === 0) {
       throw new Error('Nenhuma questão identificada no documento Word. Certifique-se de que as questões iniciam com "Questão 1", "Questão 2", etc.');
     }
 
-    Logger.info(`Foram identificadas ${questionHtmlList.length} questões no arquivo Word.`);
+    Logger.info(`Foram identificadas ${questionItems.length} questões no arquivo Word.`);
 
     // 6. Analisa cada questão com o QuestionParser
     const questions = [];
-    for (let i = 0; i < questionHtmlList.length; i++) {
-      const qHtml = questionHtmlList[i];
+    for (let i = 0; i < questionItems.length; i++) {
+      const { html: qHtml, sectionType } = questionItems[i];
       const qNumber = startingIndex + questions.length;
 
-      const parsed = QuestionParser.parse(qHtml, qNumber);
+      const parsed = QuestionParser.parse(qHtml, qNumber, { sectionType });
       if (parsed) {
         questions.push(parsed);
         const typeLabel = parsed.type === 'multiple_choice' ? 'Objetiva' : 'Discursiva';
@@ -202,7 +203,9 @@ export const DocxImporter = {
         const isDisplay = chunk.startsWith('<m:oMathPara');
         const mathHtml = OmmlConverter.toHtml(chunk, isDisplay);
         if (mathHtml) {
-          pContent += (pContent ? ' ' : '') + mathHtml;
+          const plainSoFar = pContent.replace(/<[^>]+>/g, '');
+          const needsSpace = plainSoFar.length > 0 && !/[\s(\[{]$/.test(plainSoFar);
+          pContent += (needsSpace ? ' ' : '') + mathHtml;
         }
         continue;
       }
@@ -217,13 +220,153 @@ export const DocxImporter = {
         continue;
       }
 
-      pContent += this.parseRunChunk(chunk, mediaMap);
+      const runHtml = this.parseRunChunk(chunk, mediaMap);
+      if (runHtml) {
+        const endsWithMath = /class="qti-math[\s\S]*<\/span>$/.test(pContent);
+        const runPlain = runHtml.replace(/<[^>]+>/g, '');
+        if (endsWithMath && runPlain && !/^[\s.,;:!?)\]}'"–—-]/.test(runPlain)) {
+          pContent += ' ' + runHtml;
+        } else {
+          pContent += runHtml;
+        }
+      }
     }
 
     const trimmed = pContent.trim();
     if (!trimmed) return '';
 
-    return `<p>${trimmed}</p>`;
+    const withPlainMath = this.convertPlainMathExpressions(trimmed);
+    return `<p>${withPlainMath}</p>`;
+  },
+
+  /**
+   * Detecta expressões matemáticas digitadas como texto comum no Word (fora de <m:oMath>)
+   * contendo símbolos matemáticos Unicode inequívocos (ex: ∩, ∪, ∅, ≠, ≤, ≥, ⊆, Δ, δ, ⌈, ⌊, ∘)
+   * e as converte em fórmulas semânticas <span class="qti-math">...</span> com KaTeX.
+   * @param {string} html
+   * @returns {string}
+   */
+  convertPlainMathExpressions(html) {
+    if (!html) return '';
+    const triggerRegex = /[∩∪∅∈∉⊂⊆⊃⊇≠≤≥≈±∓∞∀∃¬∧∨⇒⇐⇔⟹⟸⟺∘⌈⌉⌊⌋∑∏∫√Δδλμπαβγθσω]/;
+    if (!triggerRegex.test(html)) return html;
+
+    // 1. Protege fórmulas .qti-math já existentes e tags de mídia/link
+    const protectedBlocks = [];
+    let working = '';
+    let i = 0;
+    while (i < html.length) {
+      const m1 = html.indexOf('<span class="qti-math', i);
+      const m2 = html.indexOf("<span class='qti-math", i);
+      let startIdx = -1;
+      if (m1 !== -1 && m2 !== -1) startIdx = Math.min(m1, m2);
+      else if (m1 !== -1) startIdx = m1;
+      else if (m2 !== -1) startIdx = m2;
+
+      if (startIdx === -1) {
+        working += html.substring(i);
+        break;
+      }
+
+      working += html.substring(i, startIdx);
+      let depth = 0;
+      let pos = startIdx;
+      let endPos = -1;
+      while (pos < html.length) {
+        const openSpan = html.indexOf('<span', pos);
+        const closeSpan = html.indexOf('</span>', pos);
+        if (closeSpan === -1) break;
+        if (openSpan !== -1 && openSpan < closeSpan) {
+          depth++;
+          pos = openSpan + 5;
+        } else {
+          depth--;
+          pos = closeSpan + 7;
+          if (depth === 0) {
+            endPos = pos;
+            break;
+          }
+        }
+      }
+
+      if (endPos !== -1) {
+        const token = `__PLAIN_MATH_KEEP_${protectedBlocks.length}__`;
+        protectedBlocks.push(html.substring(startIdx, endPos));
+        working += token;
+        i = endPos;
+      } else {
+        working += html.substring(startIdx, startIdx + 5);
+        i = startIdx + 5;
+      }
+    }
+
+    // Mescla tags de formatação adjacentes (ex: <strong>A </strong><strong>∩ B</strong>)
+    working = working.replace(/<\/(strong|em|u|s)>(\s*)<\1>/gi, (m, tag, sp) => sp || '');
+
+    // Protege tags que não são sub/sup (a, img, iframe, video, strong, em, br...)
+    const tagTokens = [];
+    working = working.replace(/<(?!\/?(?:sub|sup)>)[^>]+>/gi, (tag) => {
+      const token = `__PLAIN_TAG_${tagTokens.length}__`;
+      tagTokens.push(tag);
+      return token;
+    });
+
+    const subSup = '(?:<(?:sub|sup)>[A-Za-z0-9,+\\-−]+<\\/(?:sub|sup)>)';
+    const ident = `(?:[Δδλμπαβγθσω]|[A-Za-z](?:\\d|${subSup})*)`;
+    const innerParenChars = `(?:[A-Za-z0-9,\\s∩∪∅∈∉⊂⊆⊃⊇≠≤≥≈±∓×·−+\\-∘Δδλμπαβγθσω]|${subSup})+`;
+    const funcCall = `${ident}(?:\\(${innerParenChars}\\))?`;
+    const braceSet = '\\{[^{}<>]+\\}';
+    const parenGroup = `\\(${innerParenChars}\\)`;
+    const ceilFloorGroup = '[⌈⌊][^⌉⌋<>]+[⌉⌋]';
+    const numberAtom = '[−-]?\\d+(?:[.,]\\d+)?';
+    const constSym = '[∅∞]';
+    const atom = `(?:${braceSet}|${ceilFloorGroup}|${parenGroup}|${funcCall}|${numberAtom}|${constSym})`;
+    const op = '(?:&lt;=|&gt;=|&lt;|&gt;|[∩∪∈∉⊂⊆⊃⊇≠≤≥≈±∓×÷·−+\\-=<>∘⇒⇐⇔⟹⟸⟺])';
+
+    const exprRegex = new RegExp(
+      `(?<![A-Za-zÀ-ÿ0-9_])(${atom}(?:\\s*${op}\\s*${atom})+)(?![A-Za-zÀ-ÿ0-9_])`,
+      'g'
+    );
+
+    working = working.replace(exprRegex, (match) => {
+      if (!triggerRegex.test(match)) return match;
+      // Garante que não capturou palavras em português com acento ou texto longo
+      const plainCheck = match.replace(/<\/?(?:sub|sup)>/gi, '');
+      if (/[À-ÿ]/.test(plainCheck)) return match;
+      if (/\b[A-Za-z]{4,}\b/.test(plainCheck)) return match;
+
+      const withSubSup = match
+        .replace(/<sub>([\s\S]*?)<\/sub>/gi, '_{$1}')
+        .replace(/<sup>([\s\S]*?)<\/sup>/gi, '^{$1}');
+
+      // Preserva grupos _{...} e ^{...} enquanto limpa símbolos matemáticos e escapa chaves literais
+      const scriptTokens = [];
+      const tempScripts = withSubSup.replace(/([_^])\{([^{}]+)\}/g, (m, kind, inner) => {
+        const tok = `__SCR_${scriptTokens.length}__`;
+        scriptTokens.push(`${kind}{${OmmlConverter.cleanMathText(inner).trim()}}`);
+        return tok;
+      });
+
+      let latex = OmmlConverter.cleanMathText(tempScripts);
+      scriptTokens.forEach((st, idx) => {
+        latex = latex.replaceAll(`__SCR_${idx}__`, st);
+      });
+      latex = OmmlConverter.postProcessLatex(latex);
+      if (!latex) return match;
+
+      const rendered = LatexHelper.renderFormula(latex, false);
+      return `<span class="qti-math" data-latex="${latex.replace(/"/g, '&quot;')}" data-display="false" contenteditable="false" title="Clique duas vezes para editar a fórmula (LaTeX)">${rendered}</span>`;
+    });
+
+    // Restaura tags HTML e blocos .qti-math protegidos
+    tagTokens.forEach((t, idx) => {
+      working = working.replaceAll(`__PLAIN_TAG_${idx}__`, t);
+    });
+    protectedBlocks.forEach((b, idx) => {
+      working = working.replaceAll(`__PLAIN_MATH_KEEP_${idx}__`, b);
+    });
+
+    return working;
   },
 
   /**
@@ -377,8 +520,13 @@ export const DocxImporter = {
       if (/^Quest[ãa]o\s*\d+/i.test(text)) {
         return null;
       }
+      // Ignora divisores de seção (Parte I, Questões Discursivas, Questões Objetivas)
+      if (/^Parte\s+[I|V|X]+/i.test(text) ||
+          /^(?:quest[õo]es\s+)?(?:discursivas?|dissertativas?|objetivas?|de\s+m[úu]ltipla\s+escolha)\s*:?$/i.test(text)) {
+        continue;
+      }
       // Se for um título curto (não um parágrafo longo de enunciado)
-      if (!/^Parte\s+[I|V|X]+/i.test(text) && text.length < 100) {
+      if (text.length < 100) {
         return text;
       }
     }
@@ -387,29 +535,65 @@ export const DocxImporter = {
   },
 
   /**
-   * Agrupa a sequência de blocos HTML em questões individuais separadas por "Questão X".
+   * Agrupa a sequência de blocos HTML em questões individuais separadas por "Questão X",
+   * detectando também divisores de seção ("Questões Discursivas" / "Questões Objetivas").
    * @param {Array<string>} blocks
-   * @returns {Array<string>}
+   * @returns {Array<{ html: string, sectionType: 'discursive'|'multiple_choice'|null }>}
    */
-  segmentQuestions(blocks) {
-    const questionChunks = [];
+  segmentQuestionsWithMeta(blocks) {
+    const questionItems = [];
     let currentChunk = [];
+    let currentSectionType = null;
+    let chunkSectionType = null;
+
+    const discursiveHeaderRegex = /^(?:parte\s+[ivx]+\s*[-–—:]\s*)?(?:quest[õo]es\s+)?(?:discursivas?|dissertativas?|abertas?)\s*:?$/i;
+    const objectiveHeaderRegex = /^(?:parte\s+[ivx]+\s*[-–—:]\s*)?(?:quest[õo]es\s+)?(?:objetivas?|de\s+m[úu]ltipla\s+escolha|fechadas?)\s*:?$/i;
+    const genericSectionRegex = /^(?:parte\s+[ivx]+|banco\s+de\s+quest[õo]es)\b/i;
 
     for (let i = 0; i < blocks.length; i++) {
       const block = blocks[i];
       const plainText = block.replace(/<[^>]+>/g, '').trim();
 
-      // Verifica se é divisor de seção/cabeçalho geral
-      if (/^Parte\s+[I|V|X]+/i.test(plainText) || /^Banco de Quest[õo]es/i.test(plainText)) {
+      // Verifica divisores de seção explícitos (Discursivas vs Objetivas)
+      if (discursiveHeaderRegex.test(plainText)) {
+        if (currentChunk.length > 0) {
+          questionItems.push({ html: currentChunk.join('\n'), sectionType: chunkSectionType });
+          currentChunk = [];
+        }
+        currentSectionType = 'discursive';
         continue;
       }
 
-      // Verifica se é o início de uma nova questão (ex: "Questão 1", "Questão 2 - Roteiro 1")
-      if (/^Quest[ãa]o\s*\d+/i.test(plainText)) {
+      if (objectiveHeaderRegex.test(plainText)) {
         if (currentChunk.length > 0) {
-          questionChunks.push(currentChunk.join('\n'));
+          questionItems.push({ html: currentChunk.join('\n'), sectionType: chunkSectionType });
           currentChunk = [];
         }
+        currentSectionType = 'multiple_choice';
+        continue;
+      }
+
+      // Verifica se é outro divisor de seção/cabeçalho geral
+      if (genericSectionRegex.test(plainText)) {
+        if (currentChunk.length > 0) {
+          questionItems.push({ html: currentChunk.join('\n'), sectionType: chunkSectionType });
+          currentChunk = [];
+        }
+        if (/discursiv|dissertativ/i.test(plainText)) {
+          currentSectionType = 'discursive';
+        } else if (/objetiv|m[úu]ltipla\s+escolha/i.test(plainText)) {
+          currentSectionType = 'multiple_choice';
+        }
+        continue;
+      }
+
+      // Verifica se é o início de uma nova questão (ex: "Questão 1", "Questão 2 - Roteiro 1", "Questão 1: Considere...")
+      if (/^Quest[ãa]o\s*\d+/i.test(plainText)) {
+        if (currentChunk.length > 0) {
+          questionItems.push({ html: currentChunk.join('\n'), sectionType: chunkSectionType });
+          currentChunk = [];
+        }
+        chunkSectionType = currentSectionType;
       }
 
       if (currentChunk.length > 0 || /^Quest[ãa]o\s*\d+/i.test(plainText)) {
@@ -418,9 +602,18 @@ export const DocxImporter = {
     }
 
     if (currentChunk.length > 0) {
-      questionChunks.push(currentChunk.join('\n'));
+      questionItems.push({ html: currentChunk.join('\n'), sectionType: chunkSectionType });
     }
 
-    return questionChunks;
+    return questionItems;
+  },
+
+  /**
+   * Agrupa a sequência de blocos HTML em questões individuais separadas por "Questão X".
+   * @param {Array<string>} blocks
+   * @returns {Array<string>}
+   */
+  segmentQuestions(blocks) {
+    return this.segmentQuestionsWithMeta(blocks).map(item => item.html);
   }
 };

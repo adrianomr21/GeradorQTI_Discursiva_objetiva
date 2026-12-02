@@ -248,6 +248,7 @@ function initElements() {
     btnAddQuestion: document.getElementById('btn-add-question'),
     btnClearInput: document.getElementById('btn-clear-input'),
     btnExportZip: document.getElementById('btn-export-zip'),
+    chkQtiLegacyMathImg: document.getElementById('chk-qti-legacy-math-img'),
     btnExportDocx: document.getElementById('btn-export-docx'),
     btnImportDocx: document.getElementById('btn-import-docx'),
     inputFileDocx: document.getElementById('input-file-docx'),
@@ -887,8 +888,10 @@ async function handleExportZip() {
   elements.btnExportZip.disabled = true;
   elements.btnExportZip.textContent = '⏳ Gerando Pacote...';
 
+  const convertMathToImages = Boolean(elements.chkQtiLegacyMathImg && elements.chkQtiLegacyMathImg.checked);
+
   try {
-    await ZipBuilder.generatePackage(state.questions, title);
+    await ZipBuilder.generatePackage(state.questions, title, { convertMathToImages });
   } finally {
     elements.btnExportZip.disabled = false;
     elements.btnExportZip.textContent = '📦 Gerar Pacote QTI (.zip)';

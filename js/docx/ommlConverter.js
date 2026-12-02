@@ -17,7 +17,13 @@ export const OmmlConverter = {
    */
   toLatex(ommlXml) {
     if (!ommlXml) return '';
-    const rawLatex = this.parseNodes(ommlXml).trim();
+    let rawLatex = this.parseNodes(ommlXml).trim();
+    if (rawLatex.includes('\\\\') && !rawLatex.includes('\\begin{')) {
+      const lines = rawLatex.split('\\\\').map(l => l.trim()).filter(Boolean);
+      if (lines.length > 1) {
+        rawLatex = `\\begin{array}{c}${lines.join(' \\\\ ')}\\end{array}`;
+      }
+    }
     return this.postProcessLatex(rawLatex);
   },
 
@@ -29,6 +35,14 @@ export const OmmlConverter = {
    */
   postProcessLatex(latex) {
     if (!latex) return '';
+
+    // Protege blocos \text{...} para não transformar palavras em funções matemáticas
+    const textTokens = [];
+    latex = latex.replace(/\\text\{[^{}]*\}/g, (match) => {
+      const token = `__OMML_TEXT_${textTokens.length}__`;
+      textTokens.push(match);
+      return token;
+    });
 
     // 1. Funções matemáticas padrão
     const funcRegex = /(?<![\\a-zA-Z])(ln|log|exp|sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sen|tg|cotg|cossec|arcsen|arctg|lim|det|max|min)(?![a-zA-Z])/gi;
@@ -44,10 +58,15 @@ export const OmmlConverter = {
     });
 
     // 2. Conectivo "logo" em equações
-    latex = latex.replace(/(?:\\quad\s*)?logo(?:\s*\\quad)?/gi, ' \\quad \\text{logo} \\quad ');
+    latex = latex.replace(/(?:\\quad\s*)?(?<![a-zA-Z])logo(?![a-zA-Z])(?:\s*\\quad)?/gi, ' \\quad \\text{logo} \\quad ');
 
     // 3. Espaçamento antes de diferenciais dx, du, dt, dy, dz quando sucedem um termo ou parênteses
-    latex = latex.replace(/([}\)])\s*(d[xutysvzA-Z])\b/g, '$1\\, $2');
+    latex = latex.replace(/([}\)])\s*(d[xutysvz])\b/g, '$1\\, $2');
+
+    // Restaura blocos \text{...}
+    textTokens.forEach((tok, idx) => {
+      latex = latex.replaceAll(`__OMML_TEXT_${idx}__`, tok);
+    });
 
     // 4. Limpa múltiplos espaços
     latex = latex.replace(/[ \t]{2,}/g, ' ').trim();
@@ -65,7 +84,8 @@ export const OmmlConverter = {
     const latex = this.toLatex(ommlXml);
     if (!latex) return '';
     const rendered = LatexHelper.renderFormula(latex, isDisplay);
-    return `<span class="qti-math" data-latex="${latex.replace(/"/g, '&quot;')}" data-display="${isDisplay}" contenteditable="false" title="Clique duas vezes para editar a fórmula (LaTeX)">${rendered}</span>`;
+    const cls = isDisplay ? 'qti-math qti-math-display' : 'qti-math';
+    return `<span class="${cls}" data-latex="${latex.replace(/"/g, '&quot;')}" data-display="${isDisplay}" contenteditable="false" title="Clique duas vezes para editar a fórmula (LaTeX)">${rendered}</span>`;
   },
 
   /**
@@ -164,15 +184,16 @@ export const OmmlConverter = {
   },
 
   /**
-   * Extrai o conteúdo do elemento filho DIRETO com a tag especificada.
+   * Extrai o conteúdo de TODOS os elementos filhos DIRETOS com a tag especificada.
    * Varre estritamente no nível raiz de innerContent (profundidade 0),
-   * impedindo que sub-elementos aninhados (como expoentes internos) sejam capturados indevidamente.
+   * impedindo que sub-elementos aninhados sejam capturados indevidamente.
    * @param {string} innerContent - Conteúdo XML interno do elemento pai
-   * @param {string} tagName - Nome da tag procurada (ex: 'e', 'sup', 'sub', 'num', 'den')
-   * @returns {string} Conteúdo XML do filho direto
+   * @param {string} tagName - Nome da tag procurada (ex: 'e', 'mr', 'oMath')
+   * @returns {Array<string>} Lista com o conteúdo XML interno de cada filho direto
    */
-  getChildInner(innerContent, tagName) {
-    if (!innerContent) return '';
+  getChildrenInner(innerContent, tagName) {
+    const results = [];
+    if (!innerContent) return results;
     let i = 0;
 
     while (i < innerContent.length) {
@@ -187,7 +208,7 @@ export const OmmlConverter = {
       const currentTagName = tagHeader.replace(/[\s\/].*$/, '');
 
       if (isSelfClosing) {
-        if (currentTagName === tagName) return '';
+        if (currentTagName === tagName) results.push('');
         i = tagCloseIdx + 1;
         continue;
       }
@@ -224,7 +245,7 @@ export const OmmlConverter = {
       }
 
       if (currentTagName === tagName && childInnerEnd !== -1) {
-        return innerContent.substring(childInnerStart, childInnerEnd);
+        results.push(innerContent.substring(childInnerStart, childInnerEnd));
       }
 
       if (childInnerEnd === -1) {
@@ -232,7 +253,91 @@ export const OmmlConverter = {
       }
     }
 
-    return '';
+    return results;
+  },
+
+  /**
+   * Extrai o conteúdo do primeiro elemento filho DIRETO com a tag especificada.
+   * @param {string} innerContent - Conteúdo XML interno do elemento pai
+   * @param {string} tagName - Nome da tag procurada (ex: 'e', 'sup', 'sub', 'num', 'den')
+   * @returns {string} Conteúdo XML do primeiro filho direto
+   */
+  getChildInner(innerContent, tagName) {
+    const children = this.getChildrenInner(innerContent, tagName);
+    return children.length > 0 ? children[0] : '';
+  },
+
+  /**
+   * Decodifica entidades XML básicas.
+   * @param {string} str
+   * @returns {string}
+   */
+  decodeXmlEntities(str) {
+    if (!str) return '';
+    return str
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'");
+  },
+
+  /**
+   * Converte um caractere delimitador OMML para o equivalente LaTeX válido após \left / \right.
+   * @param {string} chr
+   * @returns {string}
+   */
+  mapDelimiter(chr) {
+    if (!chr) return '.';
+    const d = this.decodeXmlEntities(chr);
+    switch (d) {
+      case '(':
+      case ')':
+      case '[':
+      case ']':
+      case '|':
+      case '/':
+        return d;
+      case '{': return '\\{';
+      case '}': return '\\}';
+      case '\\': return '\\backslash';
+      case '‖':
+      case '∥':
+        return '\\|';
+      case '⌈': return '\\lceil';
+      case '⌉': return '\\rceil';
+      case '⌊': return '\\lfloor';
+      case '⌋': return '\\rfloor';
+      case '⟨':
+      case '〈':
+      case '<':
+        return '\\langle';
+      case '⟩':
+      case '〉':
+      case '>':
+        return '\\rangle';
+      default:
+        return '.';
+    }
+  },
+
+  /**
+   * Escapa texto literal para uso seguro dentro de \text{...}.
+   * @param {string} text
+   * @returns {string}
+   */
+  escapeLatexText(text) {
+    if (!text) return '';
+    return this.decodeXmlEntities(text)
+      .replace(/\\/g, '\\textbackslash ')
+      .replace(/\{/g, '\\{')
+      .replace(/\}/g, '\\}')
+      .replace(/%/g, '\\%')
+      .replace(/#/g, '\\#')
+      .replace(/\$/g, '\\$')
+      .replace(/&/g, '\\&')
+      .replace(/_/g, '\\_')
+      .replace(/\u00a0/g, ' ');
   },
 
   /**
@@ -241,26 +346,79 @@ export const OmmlConverter = {
   handleTag(type, fullChunk, innerContent) {
     switch (type) {
       case 'oMath':
-      case 'oMathPara':
       case 'box':
+      case 'borderBox':
       case 'e':
         return this.parseNodes(innerContent);
 
+      case 'oMathPara': {
+        const oMaths = this.getChildrenInner(innerContent, 'oMath');
+        if (oMaths.length > 1) {
+          const lines = oMaths.map(om => this.parseNodes(om).trim()).filter(Boolean);
+          if (lines.length > 1) {
+            const hasAlign = lines.some(l => l.includes('&'));
+            return hasAlign
+              ? `\\begin{aligned}${lines.join(' \\\\ ')}\\end{aligned}`
+              : `\\begin{array}{c}${lines.join(' \\\\ ')}\\end{array}`;
+          }
+          return lines[0] || '';
+        }
+        return this.parseNodes(innerContent);
+      }
+
+      case 'eqArr': {
+        const eNodes = this.getChildrenInner(innerContent, 'e');
+        const lines = eNodes.map(eXml => this.parseNodes(eXml).trim()).filter(Boolean);
+        if (lines.length === 0) return '';
+        if (lines.length === 1) return lines[0];
+        const hasAlign = lines.some(l => l.includes('&'));
+        return hasAlign
+          ? `\\begin{aligned}${lines.join(' \\\\ ')}\\end{aligned}`
+          : `\\begin{array}{l}${lines.join(' \\\\ ')}\\end{array}`;
+      }
+
+      case 'm': {
+        const mrNodes = this.getChildrenInner(innerContent, 'mr');
+        const rows = mrNodes.map(mrXml => {
+          const cells = this.getChildrenInner(mrXml, 'e').map(cellXml => this.parseNodes(cellXml).trim());
+          return cells.join(' & ');
+        }).filter(r => r.length > 0);
+        if (rows.length === 0) return '';
+        return `\\begin{matrix}${rows.join(' \\\\ ')}\\end{matrix}`;
+      }
+
       case 'r': {
         const tMatches = fullChunk.match(/<m:t(?:\s[^>]*)?>([\s\S]*?)<\/m:t>/gi);
-        if (!tMatches) return '';
+        const rPr = this.getChildInner(innerContent, 'rPr');
+        const hasBreak = /<m:brk\b/i.test(rPr);
+        const prefix = hasBreak ? ' \\\\ ' : '';
+        if (!tMatches) return prefix;
         let text = '';
         for (const tm of tMatches) {
           text += tm.replace(/<[^>]+>/g, '');
         }
-        return this.cleanMathText(text);
+        const isNormalText = /<m:nor(?:\s*\/?>|\s+m:val=["'](?:1|true|on)["'])/i.test(rPr) &&
+                             !/<m:nor\s+m:val=["'](?:0|false|off)["']/i.test(rPr);
+        if (isNormalText && text.trim().length > 0) {
+          return `${prefix}\\text{${this.escapeLatexText(text)}}`;
+        }
+        return prefix + this.cleanMathText(text);
       }
 
       case 'f': {
+        const fPr = this.getChildInner(innerContent, 'fPr');
+        const typeMatch = fPr.match(/<m:type\b[^>]*\bm:val=["']([^"']*)["']/i);
+        const fType = typeMatch ? typeMatch[1].toLowerCase() : 'bar';
         const numXml = this.getChildInner(innerContent, 'num');
         const denXml = this.getChildInner(innerContent, 'den');
         const num = this.parseNodes(numXml).trim();
         const den = this.parseNodes(denXml).trim();
+        if (fType === 'nobar') {
+          return `\\genfrac{}{}{0pt}{}{${num}}{${den}}`;
+        }
+        if (fType === 'lin') {
+          return `${num}/${den}`;
+        }
         return `\\frac{${num}}{${den}}`;
       }
 
@@ -290,8 +448,23 @@ export const OmmlConverter = {
         return `{${base}}_{${sub}}^{${sup}}`;
       }
 
+      case 'sPre': {
+        const baseXml = this.getChildInner(innerContent, 'e');
+        const subXml = this.getChildInner(innerContent, 'sub');
+        const supXml = this.getChildInner(innerContent, 'sup');
+        const base = this.parseNodes(baseXml).trim();
+        const sub = this.parseNodes(subXml).trim();
+        const sup = this.parseNodes(supXml).trim();
+        let pre = '{}';
+        if (sub) pre += `_{${sub}}`;
+        if (sup) pre += `^{${sup}}`;
+        return `${pre}{${base}}`;
+      }
+
       case 'rad': {
-        const degXml = this.getChildInner(innerContent, 'deg');
+        const radPr = this.getChildInner(innerContent, 'radPr');
+        const degHide = /<m:degHide\b[^>]*\bm:val=["'](?:1|true|on)["']/i.test(radPr);
+        const degXml = degHide ? '' : this.getChildInner(innerContent, 'deg');
         const baseXml = this.getChildInner(innerContent, 'e');
         const deg = this.parseNodes(degXml).trim();
         const base = this.parseNodes(baseXml).trim();
@@ -299,12 +472,13 @@ export const OmmlConverter = {
       }
 
       case 'nary': {
+        const naryPr = this.getChildInner(innerContent, 'naryPr');
         let chr = '∫';
-        const chrMatch = fullChunk.match(/<m:chr\s+m:val="([^"]*)"/i);
-        if (chrMatch) chr = chrMatch[1];
+        const chrMatch = naryPr.match(/<m:chr\b[^>]*\bm:val=["']([^"']*)["']/i);
+        if (chrMatch) chr = this.decodeXmlEntities(chrMatch[1]);
 
-        const isSubHide = /<m:subHide\s+m:val="(?:1|true)"/i.test(fullChunk);
-        const isSupHide = /<m:supHide\s+m:val="(?:1|true)"/i.test(fullChunk);
+        const isSubHide = /<m:subHide\b[^>]*\bm:val=["'](?:1|true|on)["']/i.test(naryPr);
+        const isSupHide = /<m:supHide\b[^>]*\bm:val=["'](?:1|true|on)["']/i.test(naryPr);
 
         const subXml = isSubHide ? '' : this.getChildInner(innerContent, 'sub');
         const supXml = isSupHide ? '' : this.getChildInner(innerContent, 'sup');
@@ -320,6 +494,8 @@ export const OmmlConverter = {
         else if (chr === '∬') op = '\\iint';
         else if (chr === '∭') op = '\\iiint';
         else if (chr === '∮') op = '\\oint';
+        else if (chr === '⋃') op = '\\bigcup';
+        else if (chr === '⋂') op = '\\bigcap';
 
         let limits = '';
         if (sub && sup) limits = `_{${sub}}^{${sup}}`;
@@ -330,32 +506,35 @@ export const OmmlConverter = {
       }
 
       case 'd': {
+        const dPr = this.getChildInner(innerContent, 'dPr');
         let beg = '(';
         let end = ')';
-        const begMatch = fullChunk.match(/<m:begChr\s+m:val="([^"]*)"/i);
-        if (begMatch) beg = begMatch[1];
-        const endMatch = fullChunk.match(/<m:endChr\s+m:val="([^"]*)"/i);
-        if (endMatch) end = endMatch[1];
+        let sep = '|';
 
-        const innerXml = this.getChildInner(innerContent, 'e');
-        const inner = this.parseNodes(innerXml).trim();
+        const begMatch = dPr.match(/<m:begChr\b[^>]*\bm:val=["']([^"']*)["']/i);
+        if (begMatch) beg = this.decodeXmlEntities(begMatch[1]);
+        const endMatch = dPr.match(/<m:endChr\b[^>]*\bm:val=["']([^"']*)["']/i);
+        if (endMatch) end = this.decodeXmlEntities(endMatch[1]);
+        const sepMatch = dPr.match(/<m:sepChr\b[^>]*\bm:val=["']([^"']*)["']/i);
+        if (sepMatch) sep = this.decodeXmlEntities(sepMatch[1]);
 
-        if (!beg && end === '|') {
-          return `\\left. {${inner}} \\right|`;
+        const eNodes = this.getChildrenInner(innerContent, 'e');
+        const parts = eNodes.map(eXml => this.parseNodes(eXml).trim());
+
+        let sepLatex = this.cleanMathText(sep);
+        if (sep === ',' || sep === ';') {
+          sepLatex = `${sep} `;
+        } else if (sep === '|') {
+          sepLatex = ' \\mid ';
         }
-        if (beg === '|' && end === '|') {
-          return `\\left| {${inner}} \\right|`;
-        }
-        if (beg === '[' && end === ']') {
-          return `\\left[ {${inner}} \\right]`;
-        }
-        if (beg === '{' && end === '}') {
-          return `\\left\\{ {${inner}} \\right\\}`;
-        }
+        const inner = parts.join(sepLatex);
+
         if (!beg && !end) {
           return inner;
         }
-        return `\\left${beg || '.'} {${inner}} \\right${end || '.'}`;
+        const leftDelim = this.mapDelimiter(beg);
+        const rightDelim = this.mapDelimiter(end);
+        return `\\left${leftDelim} ${inner} \\right${rightDelim}`;
       }
 
       case 'func': {
@@ -386,22 +565,26 @@ export const OmmlConverter = {
       }
 
       case 'acc': {
+        const accPr = this.getChildInner(innerContent, 'accPr');
         let chr = '^';
-        const chrMatch = fullChunk.match(/<m:chr\s+m:val="([^"]*)"/i);
-        if (chrMatch) chr = chrMatch[1];
+        const chrMatch = accPr.match(/<m:chr\b[^>]*\bm:val=["']([^"']*)["']/i);
+        if (chrMatch) chr = this.decodeXmlEntities(chrMatch[1]);
         const baseXml = this.getChildInner(innerContent, 'e');
         const base = this.parseNodes(baseXml).trim();
         if (chr === '⃗' || chr === '→') return `\\vec{${base}}`;
         if (chr === '̄' || chr === '¯') return `\\bar{${base}}`;
-        if (chr === '̂') return `\\hat{${base}}`;
+        if (chr === '̂' || chr === '^' || chr === 'ˆ') return `\\hat{${base}}`;
         if (chr === '̇') return `\\dot{${base}}`;
+        if (chr === '̈') return `\\ddot{${base}}`;
+        if (chr === '̃' || chr === '~') return `\\tilde{${base}}`;
         return `{${base}}`;
       }
 
       case 'groupChr': {
+        const groupChrPr = this.getChildInner(innerContent, 'groupChrPr');
         let chr = '→';
-        const chrMatch = fullChunk.match(/<m:chr\s+m:val="([^"]*)"/i);
-        if (chrMatch) chr = chrMatch[1];
+        const chrMatch = groupChrPr.match(/<m:chr\b[^>]*\bm:val=["']([^"']*)["']/i);
+        if (chrMatch) chr = this.decodeXmlEntities(chrMatch[1]);
 
         const innerXml = this.getChildInner(innerContent, 'e');
         const inner = this.parseNodes(innerXml).trim();
@@ -424,10 +607,36 @@ export const OmmlConverter = {
       }
 
       case 'bar': {
-        const baseXml = this.getChildInner(fullChunk, 'e');
+        const barPr = this.getChildInner(innerContent, 'barPr');
+        const posMatch = barPr.match(/<m:pos\b[^>]*\bm:val=["']([^"']*)["']/i);
+        const pos = posMatch ? posMatch[1].toLowerCase() : 'top';
+        const baseXml = this.getChildInner(innerContent, 'e');
         const base = this.parseNodes(baseXml).trim();
-        return `\\overline{${base}}`;
+        return pos === 'bot' ? `\\underline{${base}}` : `\\overline{${base}}`;
       }
+
+      case 'rPr':
+      case 'dPr':
+      case 'fPr':
+      case 'naryPr':
+      case 'radPr':
+      case 'accPr':
+      case 'barPr':
+      case 'groupChrPr':
+      case 'eqArrPr':
+      case 'mPr':
+      case 'oMathParaPr':
+      case 'ctrlPr':
+      case 'sSupPr':
+      case 'sSubPr':
+      case 'sSubSupPr':
+      case 'sPrePr':
+      case 'funcPr':
+      case 'limLowPr':
+      case 'limUppPr':
+      case 'boxPr':
+      case 'borderBoxPr':
+        return '';
 
       default:
         return this.parseNodes(innerContent);
@@ -439,15 +648,19 @@ export const OmmlConverter = {
    */
   cleanMathText(text) {
     if (!text) return '';
-    return text
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&amp;/g, '&')
-      .replace(/&quot;/g, '"')
-      .replace(/&apos;/g, "'")
+    return this.decodeXmlEntities(text)
       .replace(/\u2061/g, '') // remove caractere invisível de aplicação de função
-      .replace(/∙|·/g, ' \\cdot ')
+      .replace(/\{/g, '\\{')
+      .replace(/\}/g, '\\}')
+      .replace(/%/g, '\\%')
+      .replace(/−/g, '-') // U+2212 minus sign
+      .replace(/[\u00a0]/g, '\\ ')
+      .replace(/[\u2002-\u200a\u202f\u205f]+/g, '\\, ')
+      .replace(/∙|·|⋅/g, ' \\cdot ')
+      .replace(/∘/g, ' \\circ ')
       .replace(/∫/g, ' \\int ')
+      .replace(/∑/g, ' \\sum ')
+      .replace(/∏/g, ' \\prod ')
       .replace(/±/g, ' \\pm ')
       .replace(/∓/g, ' \\mp ')
       .replace(/×/g, ' \\times ')
@@ -457,13 +670,36 @@ export const OmmlConverter = {
       .replace(/≤/g, ' \\leq ')
       .replace(/≥/g, ' \\geq ')
       .replace(/∞/g, ' \\infty ')
+      .replace(/∩/g, ' \\cap ')
+      .replace(/∪/g, ' \\cup ')
+      .replace(/∅/g, ' \\emptyset ')
+      .replace(/∈/g, ' \\in ')
+      .replace(/∉/g, ' \\notin ')
+      .replace(/⊆/g, ' \\subseteq ')
+      .replace(/⊂/g, ' \\subset ')
+      .replace(/⊇/g, ' \\supseteq ')
+      .replace(/⊃/g, ' \\supset ')
+      .replace(/∀/g, ' \\forall ')
+      .replace(/∃/g, ' \\exists ')
+      .replace(/¬/g, ' \\neg ')
+      .replace(/∧/g, ' \\wedge ')
+      .replace(/∨/g, ' \\vee ')
+      .replace(/⌈/g, '\\lceil ')
+      .replace(/⌉/g, ' \\rceil')
+      .replace(/⌊/g, '\\lfloor ')
+      .replace(/⌋/g, ' \\rfloor')
+      .replace(/…/g, ' \\ldots ')
+      .replace(/⋯/g, ' \\cdots ')
       .replace(/⟶/g, ' \\longrightarrow ')
       .replace(/→/g, ' \\rightarrow ')
       .replace(/⟵/g, ' \\longleftarrow ')
       .replace(/←/g, ' \\leftarrow ')
       .replace(/⟹/g, ' \\Longrightarrow ')
       .replace(/⇒/g, ' \\Rightarrow ')
+      .replace(/⟸/g, ' \\Longleftarrow ')
+      .replace(/⇐/g, ' \\Leftarrow ')
       .replace(/⟺/g, ' \\Longleftrightarrow ')
+      .replace(/⇔/g, ' \\Leftrightarrow ')
       .replace(/↔/g, ' \\leftrightarrow ')
       .replace(/↦/g, ' \\mapsto ')
       .replace(/⟼/g, ' \\longmapsto ')
@@ -471,6 +707,7 @@ export const OmmlConverter = {
       .replace(/β/g, ' \\beta ')
       .replace(/γ/g, ' \\gamma ')
       .replace(/δ/g, ' \\delta ')
+      .replace(/ε/g, ' \\epsilon ')
       .replace(/θ/g, ' \\theta ')
       .replace(/λ/g, ' \\lambda ')
       .replace(/μ/g, ' \\mu ')
@@ -478,7 +715,9 @@ export const OmmlConverter = {
       .replace(/σ/g, ' \\sigma ')
       .replace(/φ/g, ' \\phi ')
       .replace(/ω/g, ' \\omega ')
-      .replace(/Δ/g, ' \\Delta ');
+      .replace(/Δ/g, ' \\Delta ')
+      .replace(/Σ/g, ' \\Sigma ')
+      .replace(/Ω/g, ' \\Omega ');
   },
 
   /**

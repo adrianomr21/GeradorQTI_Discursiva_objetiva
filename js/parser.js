@@ -6,9 +6,10 @@ export const QuestionParser = {
    * Converte o texto bruto ou HTML da questão em um objeto estruturado.
    * @param {string} rawInput - Texto bruto ou HTML colado no editor
    * @param {number} nextIndex - Número sequencial da questão
+   * @param {Object} [parseOptions] - Opções adicionais (ex: { sectionType: 'discursive' | 'multiple_choice' })
    * @returns {Object|null} Objeto da questão ou null se inválido
    */
-  parse(rawInput, nextIndex = 1) {
+  parse(rawInput, nextIndex = 1, parseOptions = {}) {
     if (!rawInput || !rawInput.trim()) {
       Logger.error('O texto da questão está vazio.');
       return null;
@@ -44,7 +45,7 @@ export const QuestionParser = {
         .replace(/<\/(p|div|h[1-6])>/gi, '__BLOCK_DELIMITER__')
         .replace(/<\/(ul|ol|table|iframe|video|object|blockquote)>/gi, '$&__BLOCK_DELIMITER__')
         .replace(/<(ul|ol|table|iframe|video|object|blockquote)(\s+[^>]*)?>/gi, '__BLOCK_DELIMITER__$&')
-        .replace(/(__QTI_TABLE_TOKEN_\d+__|__QTI_MATH_TOKEN_\d+__)/g, '__BLOCK_DELIMITER__$1__BLOCK_DELIMITER__')
+        .replace(/(__QTI_TABLE_TOKEN_\d+__|__QTI_MATH_BLOCK_TOKEN_\d+__)/g, '__BLOCK_DELIMITER__$1__BLOCK_DELIMITER__')
         .replace(/(?:^|\n)(\s*\*?(?:\(?([a-eA-E])[\)\.\:\]\–\—-]|\(([a-eA-E])\))\s*|\s*(?:padr[aã]o\s+de\s+resposta|feedback|gabarito|coment[aá]rio|quest[aã]o\s*\d+):?)/gi, '__BLOCK_DELIMITER__$1')
         .replace(/\r\n|\r|\n/g, ' ')
         .replace(/__BLOCK_DELIMITER__/g, '\n');
@@ -81,11 +82,30 @@ export const QuestionParser = {
 
     let lineIndex = 0;
 
-    // 1. Verifica se a primeira linha é o Título
+    // 1. Verifica se a primeira linha é o Título (separando o enunciado caso venha na mesma linha após ":" ou ".")
     const firstPlain = this.stripHtml(rawLines[0]);
     if (rawLines.length > 0 && titleRegex.test(firstPlain)) {
-      title = firstPlain;
-      lineIndex = 1;
+      const colonSplit = firstPlain.match(/^(quest[aã]o\s*\d+|q\d+)\s*:\s*(.*)$/i);
+      const dotSplit = !colonSplit ? firstPlain.match(/^(quest[aã]o\s*\d+|q\d+)\s*\.\s+(.+)$/i) : null;
+
+      if (colonSplit) {
+        title = colonSplit[1].trim();
+        const remainingHtml = this.stripTitlePrefix(rawLines[0]);
+        if (remainingHtml && (this.stripHtml(remainingHtml).length > 0 || remainingHtml.includes('__QTI_'))) {
+          bodyLines.push(remainingHtml);
+        }
+        lineIndex = 1;
+      } else if (dotSplit && (dotSplit[2].trim().length > 25 || /[:?\.]$/.test(dotSplit[2].trim()))) {
+        title = dotSplit[1].trim();
+        const remainingHtml = this.stripTitlePrefix(rawLines[0]);
+        if (remainingHtml && (this.stripHtml(remainingHtml).length > 0 || remainingHtml.includes('__QTI_'))) {
+          bodyLines.push(remainingHtml);
+        }
+        lineIndex = 1;
+      } else {
+        title = firstPlain;
+        lineIndex = 1;
+      }
     }
 
     // 2. Itera pelas linhas restantes separando seções de cabeçalho
@@ -93,7 +113,7 @@ export const QuestionParser = {
       const lineHtml = rawLines[lineIndex];
       const linePlain = this.stripHtml(lineHtml);
 
-      if (!linePlain && !lineHtml.includes('<img') && !lineHtml.includes('<table') && !lineHtml.includes('<iframe') && !lineHtml.includes('<video') && !lineHtml.includes('<embed') && !lineHtml.includes('<object') && !lineHtml.includes('__QTI_MATH_TOKEN_') && !lineHtml.includes('__QTI_TABLE_TOKEN_')) {
+      if (!linePlain && !lineHtml.includes('<img') && !lineHtml.includes('<table') && !lineHtml.includes('<iframe') && !lineHtml.includes('<video') && !lineHtml.includes('<embed') && !lineHtml.includes('<object') && !lineHtml.includes('__QTI_MATH_TOKEN_') && !lineHtml.includes('__QTI_MATH_BLOCK_TOKEN_') && !lineHtml.includes('__QTI_TABLE_TOKEN_') && !lineHtml.includes('__QTI_IMAGE_TOKEN_')) {
         continue;
       }
 
@@ -128,7 +148,17 @@ export const QuestionParser = {
       }
     }
 
-    const { promptLines, options } = this.extractOptionsAndPrompt(bodyLines, isHtml);
+    let { promptLines, options } = this.extractOptionsAndPrompt(bodyLines, isHtml);
+
+    // Se a questão pertence a uma seção Discursiva ou possui "Padrão de resposta:" e nenhuma opção foi marcada com '*',
+    // preserva os subitens a), b), c), d) como parte do enunciado da questão discursiva.
+    const hasExplicitCorrectOption = options.some(opt => opt.isCorrect);
+    if (options.length > 0 && !hasExplicitCorrectOption) {
+      if (parseOptions.sectionType === 'discursive' || modelAnswerLines.length > 0) {
+        promptLines = bodyLines;
+        options = [];
+      }
+    }
 
     const rawPrompt = isHtml ? this.assembleBlockContent(promptLines) : promptLines.join('\n');
     const rawModelAnswer = isHtml ? this.assembleBlockContent(modelAnswerLines) : modelAnswerLines.join('\n');
@@ -308,7 +338,7 @@ export const QuestionParser = {
         const lineHtml = bodyLines[j];
         const linePlain = this.stripHtml(lineHtml);
 
-        if (!linePlain && !lineHtml.includes('<img') && !lineHtml.includes('__QTI_IMAGE_TOKEN_') && !lineHtml.includes('<table') && !lineHtml.includes('<iframe') && !lineHtml.includes('<video') && !lineHtml.includes('<embed') && !lineHtml.includes('<object') && !lineHtml.includes('__QTI_MATH_TOKEN_') && !lineHtml.includes('__QTI_TABLE_TOKEN_')) {
+        if (!linePlain && !lineHtml.includes('<img') && !lineHtml.includes('__QTI_IMAGE_TOKEN_') && !lineHtml.includes('<table') && !lineHtml.includes('<iframe') && !lineHtml.includes('<video') && !lineHtml.includes('<embed') && !lineHtml.includes('<object') && !lineHtml.includes('__QTI_MATH_TOKEN_') && !lineHtml.includes('__QTI_MATH_BLOCK_TOKEN_') && !lineHtml.includes('__QTI_TABLE_TOKEN_')) {
           continue;
         }
 
@@ -562,7 +592,11 @@ export const QuestionParser = {
         }
         if (endPos !== -1) {
           const fullSpan = html.substring(minStart, endPos);
-          const token = `__QTI_MATH_TOKEN_${mathTokens.length}__`;
+          const openTagEnd = fullSpan.indexOf('>');
+          const openTag = openTagEnd !== -1 ? fullSpan.substring(0, openTagEnd + 1) : '';
+          const isDisplayMath = /data-display=["']true["']/i.test(openTag) || /\bqti-math-display\b/i.test(openTag);
+          const tokenPrefix = isDisplayMath ? '__QTI_MATH_BLOCK_TOKEN_' : '__QTI_MATH_TOKEN_';
+          const token = `${tokenPrefix}${mathTokens.length}__`;
           mathTokens.push(fullSpan);
           result += token;
           i = endPos;
@@ -576,7 +610,11 @@ export const QuestionParser = {
         if (closeIdx !== -1) {
           const endPos = closeIdx + closingTag.length;
           const fullTag = html.substring(minStart, endPos);
-          const token = `__QTI_MATH_TOKEN_${mathTokens.length}__`;
+          const openTagEnd = fullTag.indexOf('>');
+          const openTag = openTagEnd !== -1 ? fullTag.substring(0, openTagEnd + 1) : '';
+          const isDisplayMath = tagType === 'math' && /display=["']block["']/i.test(openTag);
+          const tokenPrefix = isDisplayMath ? '__QTI_MATH_BLOCK_TOKEN_' : '__QTI_MATH_TOKEN_';
+          const token = `${tokenPrefix}${mathTokens.length}__`;
           mathTokens.push(fullTag);
           result += token;
           i = endPos;
@@ -599,6 +637,7 @@ export const QuestionParser = {
     if (!str || !mathTokens || mathTokens.length === 0) return str || '';
     let res = str;
     mathTokens.forEach((tokenHtml, idx) => {
+      res = res.replaceAll(`__QTI_MATH_BLOCK_TOKEN_${idx}__`, tokenHtml);
       res = res.replaceAll(`__QTI_MATH_TOKEN_${idx}__`, tokenHtml);
     });
     return res;
@@ -692,6 +731,44 @@ export const QuestionParser = {
   },
 
   /**
+   * Remove o prefixo de título ("Questão 1:", "Questão 2.", "Q1:") do início de uma linha HTML,
+   * preservando o texto/HTML restante do enunciado que veio na mesma linha.
+   * @param {string} lineHtml
+   * @returns {string}
+   */
+  stripTitlePrefix(lineHtml) {
+    if (!lineHtml) return '';
+    let cleaned = lineHtml.trim();
+    // Mescla tags de formatação adjacentes (ex: <strong>Questão </strong><strong>1:</strong>)
+    cleaned = cleaned.replace(/<\/(strong|b|em|i|u|span)>(\s*)<\1>/gi, (m, tag, sp) => sp || '');
+    // Caso 1: Prefixo inteiro dentro de uma tag de destaque: <strong>Questão 1:</strong> Resto...
+    const fullTagTitle = /^<(strong|b|em|i|u|span)[^>]*>\s*(?:quest[aã]o\s*\d+|q\d+)\s*[:.]?\s*<\/\1>\s*[:.]?\s*/i;
+    // Caso 2: Prefixo no início de uma tag que continua com o enunciado: <strong>Questão 1: Resto...</strong>
+    const insideTagTitle = /^(<(?:strong|b|em|i|u|span)[^>]*>)\s*(?:quest[aã]o\s*\d+|q\d+)\s*[:.]\s*/i;
+    // Caso 3: Texto plano no início: Questão 1: Resto...
+    const plainTitle = /^\s*(?:quest[aã]o\s*\d+|q\d+)\s*[:.]\s*/i;
+
+    if (fullTagTitle.test(cleaned)) {
+      cleaned = cleaned.replace(fullTagTitle, '');
+    } else if (insideTagTitle.test(cleaned)) {
+      const m = cleaned.match(insideTagTitle);
+      const tagNameMatch = m[1].match(/<([a-z0-9]+)/i);
+      const tag = tagNameMatch ? tagNameMatch[1].toLowerCase() : 'strong';
+      const after = cleaned.replace(insideTagTitle, '');
+      const hasClose = new RegExp(`</${tag}>`, 'i').test(after);
+      if (hasClose && after.replace(new RegExp(`</${tag}>`, 'i'), '').trim().length > 0) {
+        cleaned = `${m[1]}${after}`;
+      } else {
+        cleaned = after.replace(new RegExp(`</${tag}>`, 'i'), '');
+      }
+    } else if (plainTitle.test(cleaned)) {
+      cleaned = cleaned.replace(plainTitle, '');
+    }
+
+    return cleaned.trim();
+  },
+
+  /**
    * Limpa uma linha individual removendo tags de bloco órfãs no início e no fim.
    * @param {string} line
    * @returns {string}
@@ -699,8 +776,8 @@ export const QuestionParser = {
   cleanLineContent(line) {
     if (!line) return '';
     const trimmed = line.trim();
-    if (trimmed.startsWith('__QTI_TABLE_TOKEN_') || trimmed.startsWith('__QTI_MATH_TOKEN_') || trimmed.startsWith('__QTI_IMAGE_TOKEN_')) {
-      if (/^__QTI_(TABLE|MATH|IMAGE)_TOKEN_\d+__$/.test(trimmed)) {
+    if (trimmed.startsWith('__QTI_TABLE_TOKEN_') || trimmed.startsWith('__QTI_MATH_TOKEN_') || trimmed.startsWith('__QTI_MATH_BLOCK_TOKEN_') || trimmed.startsWith('__QTI_IMAGE_TOKEN_')) {
+      if (/^__QTI_(TABLE|MATH|MATH_BLOCK|IMAGE)_TOKEN_\d+__$/.test(trimmed)) {
         return trimmed;
       }
     }
@@ -726,7 +803,7 @@ export const QuestionParser = {
       .map(line => {
         const trimmed = line.trim();
         if (!trimmed) return '';
-        if (trimmed.startsWith('__QTI_TABLE_TOKEN_') || trimmed.startsWith('__QTI_MATH_TOKEN_')) {
+        if (/^__QTI_(?:TABLE|MATH_BLOCK)_TOKEN_\d+__$/.test(trimmed)) {
           return trimmed;
         }
         if (trimmed.startsWith('<p') || trimmed.startsWith('<div') || trimmed.startsWith('<table') || trimmed.startsWith('<ul') || trimmed.startsWith('<ol') || trimmed.startsWith('<blockquote') || trimmed.startsWith('<iframe') || trimmed.startsWith('<video') || trimmed.startsWith('<object') || trimmed.startsWith('<embed') || trimmed.startsWith('<figure')) {

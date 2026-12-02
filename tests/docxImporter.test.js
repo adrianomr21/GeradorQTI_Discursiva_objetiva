@@ -183,5 +183,143 @@ describe('DocxImporter Module', () => {
     const q3OptB = q3.options.find(o => o.letter === 'b');
     assert.strictEqual(q3OptB.text, 'total_a_pagar &gt; 0');
   });
+
+  it('deve importar corretamente documento com seções Discursivas/Objetivas, subitens a)-d) discursivos, títulos com enunciado na mesma linha e equações inline/display', async () => {
+    const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+        <w:body>
+          <w:p><w:r><w:t>AVALIATIVA 3 – PRESENCIAL</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Questões Discursivas</w:t></w:r></w:p>
+          <w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Questão 1:</w:t></w:r><w:r><w:t xml:space="preserve"> Considere os conjuntos:</w:t></w:r></w:p>
+          <w:p>
+            <m:oMathPara>
+              <m:oMath>
+                <m:eqArr>
+                  <m:e><m:r><m:t>A=</m:t></m:r><m:d><m:dPr><m:begChr m:val="{"/><m:sepChr m:val=","/><m:endChr m:val="}"/></m:dPr><m:e><m:r><m:t>1</m:t></m:r></m:e><m:e><m:r><m:t>2</m:t></m:r></m:e><m:e><m:r><m:t>3</m:t></m:r></m:e><m:e><m:r><m:t>4</m:t></m:r></m:e></m:d></m:e>
+                  <m:e><m:r><m:t>B=</m:t></m:r><m:d><m:dPr><m:begChr m:val="{"/><m:sepChr m:val=","/><m:endChr m:val="}"/></m:dPr><m:e><m:r><m:t>2</m:t></m:r></m:e><m:e><m:r><m:t>4</m:t></m:r></m:e><m:e><m:r><m:t>6</m:t></m:r></m:e><m:e><m:r><m:t>8</m:t></m:r></m:e></m:d></m:e>
+                </m:eqArr>
+              </m:oMath>
+            </m:oMathPara>
+          </w:p>
+          <w:p><w:r><w:t xml:space="preserve">e a relação </w:t></w:r><m:oMath><m:r><m:t>R</m:t></m:r></m:oMath><w:r><w:t xml:space="preserve"> definida por:</w:t></w:r></w:p>
+          <w:p>
+            <m:oMathPara>
+              <m:oMath>
+                <m:r><m:t>R=</m:t></m:r>
+                <m:d><m:dPr><m:begChr m:val="{"/><m:sepChr m:val=","/><m:endChr m:val="}"/></m:dPr>
+                  <m:e><m:d><m:dPr><m:sepChr m:val=","/></m:dPr><m:e><m:r><m:t>1</m:t></m:r></m:e><m:e><m:r><m:t>2</m:t></m:r></m:e></m:d></m:e>
+                  <m:e><m:d><m:dPr><m:sepChr m:val=","/></m:dPr><m:e><m:r><m:t>2</m:t></m:r></m:e><m:e><m:r><m:t>4</m:t></m:r></m:e></m:d></m:e>
+                </m:d>
+              </m:oMath>
+            </m:oMathPara>
+          </w:p>
+          <w:p><w:r><w:t>a) Determine o domínio, contradomínio e imagem da relação.</w:t></w:r></w:p>
+          <w:p><w:r><w:t xml:space="preserve">b) Explique se a relação </w:t></w:r><m:oMath><m:r><m:t>R</m:t></m:r></m:oMath><w:r><w:t xml:space="preserve"> é uma função.</w:t></w:r></w:p>
+          <w:p><w:r><w:t>c) Classifique a função como injetora, sobrejetora ou bijetora.</w:t></w:r></w:p>
+          <w:p><w:r><w:t xml:space="preserve">d) Determine </w:t></w:r><m:oMath><m:r><m:t>A∩B, A∪B, B−A</m:t></m:r></m:oMath><w:r><w:t xml:space="preserve"> e o número de elementos de </w:t></w:r><m:oMath><m:r><m:t>A×B</m:t></m:r></m:oMath><w:r><w:t>.</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Padrão de resposta:</w:t></w:r></w:p>
+          <w:p><w:r><w:t>a) Domínio: A = {1, 2, 3, 4}.</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Questões objetivas:</w:t></w:r></w:p>
+          <w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Questão 1:</w:t></w:r><w:r><w:t xml:space="preserve"> Em uma turma de 40 alunos de TI, quantos conhecem as duas linguagens?</w:t></w:r></w:p>
+          <w:p><w:r><w:t>a) 3</w:t></w:r></w:p>
+          <w:p><w:r><w:t>b) 7</w:t></w:r></w:p>
+          <w:p><w:r><w:t>*c) 9</w:t></w:r></w:p>
+          <w:p><w:r><w:t>d) 12</w:t></w:r></w:p>
+          <w:p><w:r><w:t>e) 34</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Feedback: Conhecem as duas: 9.</w:t></w:r></w:p>
+        </w:body>
+      </w:document>
+    `;
+
+    const JSZipLib = global.JSZip;
+    const zip = new JSZipLib();
+    zip.file('word/document.xml', docXml);
+    const buffer = await zip.generateAsync({ type: 'nodebuffer' });
+
+    const result = await DocxImporter.importDocx(buffer, 1);
+    assert.strictEqual(result.title, 'AVALIATIVA 3 – PRESENCIAL');
+    assert.strictEqual(result.questions.length, 2);
+
+    // 1. Questão Discursiva com subitens a)-d) NÃO pode virar objetiva
+    const q1 = result.questions[0];
+    assert.strictEqual(q1.type, 'discursive');
+    assert.strictEqual(q1.title, 'Questão 1');
+    assert.strictEqual(q1.options.length, 0);
+    assert.ok(q1.prompt.includes('Considere os conjuntos:'), 'Enunciado na mesma linha do título deve ser preservado');
+    assert.ok(q1.prompt.includes('1, 2, 3, 4'), 'Conjunto A completo deve estar preservado');
+    assert.ok(q1.prompt.includes('2, 4, 6, 8'), 'Conjunto B completo deve estar preservado');
+    assert.ok(q1.prompt.includes('( 1, 2'), 'Pares ordenados completos devem estar preservados');
+    assert.ok(q1.prompt.includes('( 2, 4'), 'Segundo par ordenado deve estar preservado');
+    assert.ok(q1.prompt.includes('a) Determine o domínio'));
+    assert.ok(q1.prompt.includes('d) Determine'));
+    // Fórmula inline R não deve quebrar parágrafo entre "e a relação" e "definida por:"
+    assert.ok(/<p>e a relação\s+<span class="qti-math"[^>]*data-display="false"[\s\S]*?<\/span>\s+definida por:<\/p>/.test(q1.prompt), 'Equação inline R deve permanecer no mesmo parágrafo');
+    // Cabeçalho "Questões objetivas:" NÃO deve ser engolido pelo Padrão de Resposta da Q1
+    assert.ok(!q1.modelAnswer.includes('Questões objetivas'));
+
+    // 2. Questão Objetiva da seção seguinte
+    const q2 = result.questions[1];
+    assert.strictEqual(q2.type, 'multiple_choice');
+    assert.strictEqual(q2.title, 'Questão 1');
+    assert.ok(q2.prompt.includes('Em uma turma de 40 alunos de TI'));
+    assert.strictEqual(q2.options.length, 5);
+    assert.strictEqual(q2.options[2].isCorrect, true);
+    assert.strictEqual(q2.options[2].text, '9');
+  });
+
+  it('deve importar todas as 20 questões (5 discursivas + 15 objetivas) com equações completas de data/Avaliativa 3 - new.docx', async () => {
+    const docxPath = 'data/Avaliativa 3 - new.docx';
+    if (!fs.existsSync(docxPath)) return;
+
+    const buffer = fs.readFileSync(docxPath);
+    const result = await DocxImporter.importDocx(buffer, 1);
+
+    assert.strictEqual(result.questions.length, 20);
+    // 5 primeiras devem ser Discursivas
+    for (let i = 0; i < 5; i++) {
+      assert.strictEqual(result.questions[i].type, 'discursive', `Questão #${i + 1} deve ser discursiva`);
+      assert.strictEqual(result.questions[i].options.length, 0);
+      assert.ok(result.questions[i].modelAnswer.length > 0);
+    }
+    // 15 seguintes devem ser Objetivas com 5 alternativas e gabarito
+    for (let i = 5; i < 20; i++) {
+      assert.strictEqual(result.questions[i].type, 'multiple_choice', `Questão #${i + 1} deve ser objetiva`);
+      assert.strictEqual(result.questions[i].options.length, 5);
+      assert.ok(result.questions[i].options.some(o => o.isCorrect));
+    }
+
+    // Verifica que os conjuntos da Questão 1 não foram truncados
+    const q1 = result.questions[0];
+    assert.ok(q1.prompt.includes('1, 2, 3, 4'));
+    assert.ok(q1.prompt.includes('2, 4, 6, 8'));
+    assert.ok(q1.prompt.includes('( 1, 2'));
+    assert.ok(q1.prompt.includes('( 4, 8'));
+    assert.ok(q1.prompt.includes('Considere os conjuntos:'));
+
+    // Verifica que expressões matemáticas digitadas como texto comum com símbolos Unicode no Feedback da Objetiva 1 (#6) também foram convertidas em .qti-math
+    const q6 = result.questions[5];
+    assert.ok(q6.feedback.includes('data-latex="(A \\cap B) \\cup C = \\{2, 4\\} \\cup C = \\{1, 2, 3, 4, 5, 6\\}"'));
+    assert.ok(q6.feedback.includes('data-latex="(A - B) \\cap C = \\{1, 3, 5\\} \\cap C = \\{1, 3, 5\\} \\neq \\emptyset"'));
+  });
+
+  it('deve converter expressões matemáticas em texto plano com símbolos Unicode (∩, ∪, ∅, ≠, ⊆, Δ) preservando o texto em português', () => {
+    const html1 = 'As outras são falsas pois: (A ∩ B) ∪ C = {2, 4} ∪ C = {1, 2, 3, 4, 5, 6};';
+    const res1 = DocxImporter.convertPlainMathExpressions(html1);
+    assert.ok(res1.startsWith('As outras são falsas pois: <span class="qti-math"'));
+    assert.ok(res1.endsWith(';'));
+    assert.ok(res1.includes('data-latex="(A \\cap B) \\cup C = \\{2, 4\\} \\cup C = \\{1, 2, 3, 4, 5, 6\\}"'));
+
+    const html2 = '(A − B) ∩ C = {1, 3, 5} ∩ C = {1, 3, 5} ≠ ∅.';
+    const res2 = DocxImporter.convertPlainMathExpressions(html2);
+    assert.ok(res2.startsWith('<span class="qti-math"'));
+    assert.ok(res2.endsWith('.'));
+    assert.ok(res2.includes('data-latex="(A - B) \\cap C = \\{1, 3, 5\\} \\cap C = \\{1, 3, 5\\} \\neq \\emptyset"'));
+
+    const html3 = 'III: V(H) ⊆ V(K<sub>4</sub>) e E(H) ⊆ E(K<sub>4</sub>); portanto H é subgrafo.';
+    const res3 = DocxImporter.convertPlainMathExpressions(html3);
+    assert.ok(res3.includes('data-latex="V(H) \\subseteq V(K_{4})"'));
+    assert.ok(res3.includes('data-latex="E(H) \\subseteq E(K_{4})"'));
+    assert.ok(res3.includes('; portanto H é subgrafo.'));
+  });
 });
 

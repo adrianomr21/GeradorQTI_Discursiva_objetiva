@@ -27,7 +27,9 @@ export const ItemBuilder = {
    */
   buildMultipleChoice(question, index) {
     const questionId = XmlHelpers.formatQuestionIdentifier(index);
-    const formattedPrompt = HtmlSanitizer.toValidXhtml(XmlHelpers.formatContent(question.prompt));
+    const formattedPrompt = XmlHelpers.encodeLegacySafeEntities(
+      HtmlSanitizer.toValidXhtml(XmlHelpers.formatContent(question.prompt))
+    );
     
     // Identifica qual alternativa é a correta
     const correctOpt = question.options.find(opt => opt.isCorrect) || question.options[0];
@@ -40,13 +42,15 @@ export const ItemBuilder = {
       if (!content.startsWith('<p') && !content.startsWith('<div')) {
         content = `<p>${content}</p>`;
       }
-      content = HtmlSanitizer.toValidXhtml(content);
+      content = XmlHelpers.encodeLegacySafeEntities(HtmlSanitizer.toValidXhtml(content));
       return `<simpleChoice identifier="${opt.id}" fixed="true">${content}</simpleChoice>`;
     }).join('');
 
     // Formata o Feedback / Gabarito Comentado
     const feedbackText = question.feedback ? question.feedback : '';
-    const formattedFeedback = HtmlSanitizer.toValidXhtml(XmlHelpers.formatContent(feedbackText));
+    const formattedFeedback = XmlHelpers.encodeLegacySafeEntities(
+      HtmlSanitizer.toValidXhtml(XmlHelpers.formatContent(feedbackText))
+    );
 
     return `<?xml version='1.0' encoding='UTF-8'?>
 <assessmentItem xmlns="http://www.imsglobal.org/xsd/imsqti_v2p1" 
@@ -123,16 +127,22 @@ export const ItemBuilder = {
    */
   buildDiscursive(question, index) {
     const questionId = XmlHelpers.formatQuestionIdentifier(index);
-    const formattedPrompt = HtmlSanitizer.toValidXhtml(XmlHelpers.formatContent(question.prompt));
+    const formattedPrompt = XmlHelpers.encodeLegacySafeEntities(
+      HtmlSanitizer.toValidXhtml(XmlHelpers.formatContent(question.prompt))
+    );
 
     // 1. Declaração do Padrão de Resposta (correctResponse e rubricBlock)
     let correctResponseXml = '';
     let rubricBlockXml = '';
     if (question.modelAnswer && question.modelAnswer.trim()) {
-      const escapedModelAnswer = XmlHelpers.escapeXml(question.modelAnswer.trim());
+      const escapedModelAnswer = XmlHelpers.encodeLegacySafeEntities(
+        XmlHelpers.escapeXml(XmlHelpers.cleanMathForQti(question.modelAnswer.trim()))
+      );
       correctResponseXml = `\n    <correctResponse>\n      <value>${escapedModelAnswer}</value>\n    </correctResponse>`;
       
-      const formattedModelAnswer = HtmlSanitizer.toValidXhtml(XmlHelpers.formatContent(question.modelAnswer.trim()));
+      const formattedModelAnswer = XmlHelpers.encodeLegacySafeEntities(
+        HtmlSanitizer.toValidXhtml(XmlHelpers.formatContent(question.modelAnswer.trim()))
+      );
       rubricBlockXml = `\n    <rubricBlock view="scorer" use="scoring">\n      <div>\n        ${formattedModelAnswer}\n      </div>\n    </rubricBlock>`;
     }
 
@@ -140,7 +150,9 @@ export const ItemBuilder = {
     let feedbackContent = question.feedback ? question.feedback.trim() : '';
     let feedbackXml = '';
     if (feedbackContent) {
-      const formattedFeedback = HtmlSanitizer.toValidXhtml(XmlHelpers.formatContent(feedbackContent));
+      const formattedFeedback = XmlHelpers.encodeLegacySafeEntities(
+        HtmlSanitizer.toValidXhtml(XmlHelpers.formatContent(feedbackContent))
+      );
       feedbackXml = `\n\n  <!-- Feedback / Comentários da Questão (visível ao aluno) -->
   <modalFeedback showHide="show" outcomeIdentifier="FEEDBACKBASIC" identifier="correct_fb">
     <div>
